@@ -4,17 +4,22 @@ const path = require('path');
 
 class FortanixDSM {
   constructor() {
-    const configPath = path.join(__dirname, '../config/fortanix-config.json');
-    this.config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    this.dsmEndpoint = this.config.fortanix.dsmEndpoint;
+    this.configPath = path.join(__dirname, '../config/fortanix-config.json');
+    this._loadConfig();
     // Cache bearer tokens by role
     this.bearerTokens = {};
+  }
+
+  _loadConfig() {
+    this.config = JSON.parse(fs.readFileSync(this.configPath, 'utf8'));
+    this.dsmEndpoint = this.config.fortanix.dsmEndpoint;
   }
 
   /**
    * Get API key for a specific user role
    */
   getApiKey(role) {
+    this._loadConfig();
     return this.config.fortanix.users[role]?.apiKey;
   }
 
@@ -22,6 +27,7 @@ class FortanixDSM {
    * Get key ID for a specific field
    */
   getKeyId(field) {
+    this._loadConfig();
     return this.config.fortanix.keyMappings[field]?.keyId;
   }
 
@@ -298,9 +304,7 @@ class FortanixDSM {
             console.log(`[Fortanix] Tokenized ${field}: ${tokenized.substring(0, 40)}...`);
             tokenizedRecord[field] = tokenized;
           } else if (result.error) {
-            console.log(`[Fortanix] ERROR for field ${fieldMapping[index]}:`, result.error);
-            console.log(`[Fortanix] Keeping original value for ${fieldMapping[index]} due to FPE character constraints`);
-            // Keep original value if tokenization fails (FPE character requirements)
+            throw new Error(`Tokenization failed for ${fieldMapping[index]}: ${JSON.stringify(result.error)}`);
           } else {
             console.log(`[Fortanix] WARNING: No cipher in response for field ${fieldMapping[index]}`);
           }
@@ -325,7 +329,7 @@ class FortanixDSM {
     const fieldPermissions = {
       admin: ['name', 'phone', 'email', 'ssn', 'passportNumber'],
       editor: ['name', 'ssn'], // Can see name and SSN (SSN will be masked)
-      viewer: ['name']  // Can see name in plain text
+      viewer: ['ssn']
     };
 
     const allowedFields = fieldPermissions[role] || [];
@@ -340,7 +344,7 @@ class FortanixDSM {
       const fieldMapping = [];
 
       for (const field of allowedFields) {
-        if (record[field] && this.canDetokenize(role, field)) {
+        if (record[field]) {
           const keyId = this.getKeyId(field);
           // Skip fields with placeholder or invalid key IDs
           if (keyId && !keyId.startsWith('YOUR_')) {

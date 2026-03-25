@@ -93,12 +93,18 @@ class DatabaseManager {
       query = 'SELECT * FROM records WHERE name LIKE ? ORDER BY created_at DESC';
     } else if (searchField === 'accountNumber') {
       query = 'SELECT * FROM records WHERE account_number LIKE ? ORDER BY created_at DESC';
+    } else if (searchField === 'ssn') {
+      // SSN is stored tokenized; caller must pass the tokenized value as searchTerm
+      query = 'SELECT * FROM records WHERE ssn = ? ORDER BY created_at DESC';
     } else {
       return [];
     }
 
     const stmt = this.db.prepare(query);
-    const rows = stmt.all(`%${searchTerm}%`);
+    // SSN search uses exact match (tokenized value); name/accountNumber use LIKE
+    const rows = searchField === 'ssn'
+      ? stmt.all(searchTerm)
+      : stmt.all(`%${searchTerm}%`);
 
     return rows.map(row => ({
       id: row.id,

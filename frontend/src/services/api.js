@@ -63,9 +63,9 @@ export const recordsAPI = {
     return response.data;
   },
 
-  searchRecords: async (query, field = 'name') => {
+  searchRecords: async (query, field = 'name', detokenize = false) => {
     const response = await api.get(`/api/records/search`, {
-      params: { query, field }
+      params: { query, field, detokenize }
     });
     return response.data;
   },

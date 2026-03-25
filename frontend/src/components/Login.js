@@ -72,13 +72,13 @@ const Login = () => {
         <div className="login-info">
           <h3>Test Accounts:</h3>
           <div className="account-info">
-            <strong>Admin:</strong> admin / admin123
+            <strong>Admin:</strong> admin
           </div>
           <div className="account-info">
-            <strong>Editor:</strong> editor / editor123
+            <strong>Editor:</strong> editor
           </div>
           <div className="account-info">
-            <strong>Viewer:</strong> viewer / viewer123
+            <strong>Viewer:</strong> viewer
           </div>
         </div>
       </div>

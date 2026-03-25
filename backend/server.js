@@ -18,7 +18,7 @@ app.use(express.json());
 // Rate limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100 // limit each IP to 100 requests per windowMs
+  max: 500 // limit each IP to 500 requests per windowMs
 });
 app.use(limiter);
 
@@ -100,8 +100,13 @@ app.get('/api/records', requireAuth, async (req, res) => {
     // Get all records from database (tokenized)
     const records = database.getAllRecords();
 
-    // Detokenize based on user's role permissions
-    const processedRecords = await fortanix.detokenizeRecords(records, req.user.role);
+    // Admin: detokenize to plain text. All other roles: return raw DB values (tokenized).
+    let processedRecords;
+    if (req.user.role === 'admin') {
+      processedRecords = await fortanix.detokenizeRecords(records, req.user.role);
+    } else {
+      processedRecords = records;
+    }
 
     res.json({
       success: true,
@@ -120,41 +125,66 @@ app.get('/api/records', requireAuth, async (req, res) => {
 // Search records (viewer role primarily, but available to all)
 app.get('/api/records/search', requireAuth, async (req, res) => {
   try {
-    const { query, field } = req.query;
+    const { query, field, detokenize } = req.query;
+    const shouldDetokenize = detokenize === 'true';
 
     if (!query) {
       return res.status(400).json({ error: 'Search query is required' });
     }
 
     // Validate search field
-    const allowedFields = ['name', 'accountNumber'];
+    const allowedFields = ['name', 'accountNumber', 'ssn'];
     const searchField = field && allowedFields.includes(field) ? field : 'name';
 
     let searchQuery = query;
+    const fieldLabel = searchField === 'ssn' ? 'SSN' : searchField === 'name' ? 'Name' : 'Account Number';
+    const pipeline = [];
 
-    // If searching by name, tokenize the query first since names are stored tokenized
+    // Step 1: plain input
+    pipeline.push({ step: 'input', label: `Plain ${fieldLabel}`, value: query });
+
+    // Step 2: tokenize if field is stored tokenized
     if (searchField === 'name') {
       try {
         searchQuery = await fortanix.tokenize(query, 'name', req.user.role);
-        console.log(`[Search] Tokenized "${query}" to "${searchQuery}"`);
+        pipeline.push({ step: 'tokenize', label: 'Fortanix Tokenize', value: searchQuery });
+        console.log(`[Search] Tokenized name "${query}" to "${searchQuery}"`);
       } catch (error) {
-        console.error('[Search] Failed to tokenize search query:', error);
-        // If tokenization fails, use the original query
+        console.error('[Search] Failed to tokenize name query:', error);
       }
     }
 
-    // Search in database with tokenized query (for name) or plain query (for accountNumber)
-    const records = database.searchRecords(searchQuery, searchField);
+    if (searchField === 'ssn') {
+      try {
+        searchQuery = await fortanix.tokenize(query, 'ssn', req.user.role);
+        pipeline.push({ step: 'tokenize', label: 'Fortanix Tokenize', value: searchQuery });
+        console.log(`[Search] Tokenized SSN for lookup`);
+      } catch (error) {
+        console.error('[Search] Failed to tokenize SSN query:', error);
+        return res.status(500).json({ error: 'Failed to process SSN search', message: error.message });
+      }
+    }
 
-    // Detokenize based on user's role permissions
-    const processedRecords = await fortanix.detokenizeRecords(records, req.user.role);
+    // Step 3: DB search
+    const records = database.searchRecords(searchQuery, searchField);
+    pipeline.push({ step: 'search', label: 'DB Search', value: `${records.length} record(s) found` });
+
+    // Step 4: detokenize only if requested
+    let processedRecords;
+    if (shouldDetokenize && (req.user.role === 'admin' || req.user.role === 'viewer')) {
+      processedRecords = await fortanix.detokenizeRecords(records, req.user.role);
+      pipeline.push({ step: 'detokenize', label: 'Fortanix Detokenize', value: 'Values revealed' });
+    } else {
+      processedRecords = records;
+    }
 
     res.json({
       success: true,
       records: processedRecords,
       count: processedRecords.length,
       searchField,
-      query
+      query,
+      pipeline
     });
   } catch (error) {
     console.error('Error searching records:', error);
@@ -198,8 +228,10 @@ app.get('/api/records/:id', requireAuth, async (req, res) => {
       return res.status(404).json({ error: 'Record not found' });
     }
 
-    // Detokenize based on user's role permissions
-    const processedRecord = await fortanix.detokenizeRecord(record, req.user.role);
+    // Admin: detokenize to plain text. All other roles: return raw DB values (tokenized).
+    const processedRecord = req.user.role === 'admin'
+      ? await fortanix.detokenizeRecord(record, req.user.role)
+      : record;
 
     res.json({
       success: true,
